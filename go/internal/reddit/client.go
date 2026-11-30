@@ -116,7 +116,7 @@ func (c *Client) newAuthedRequest(urlStr string) (*http.Request, error) {
 
 func (c *Client) FetchComments(permalink string) ([]Comment, string, error) {
 	clean := strings.Trim(permalink, "/")
-	urlStr := fmt.Sprintf("%s/%s?sort=new&limit=200&_=%d", c.baseURL, clean, time.Now().UnixNano())
+	urlStr := fmt.Sprintf("%s/%s?sort=new&limit=200&raw_json=1&_=%d", c.baseURL, clean, time.Now().UnixNano())
 
 	req, err := c.newAuthedRequest(urlStr)
 	if err != nil {
@@ -169,6 +169,7 @@ func (c *Client) FindThreads(cfg ThreadQuery) ([]Thread, error) {
 		query.Set("t", "week")
 		query.Set("limit", fmt.Sprintf("%d", cfg.Limit))
 		query.Set("restrict_sr", "1")
+		query.Set("raw_json", "1")
 		urlStr := fmt.Sprintf("%s/r/%s/search?%s", c.baseURL, cfg.Subreddit, query.Encode())
 
 		req, err := c.newAuthedRequest(urlStr)

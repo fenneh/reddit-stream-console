@@ -308,6 +308,23 @@ func TestFetchCommentsHTTPError(t *testing.T) {
 	}
 }
 
+func TestFetchCommentsRequestsRawJSON(t *testing.T) {
+	var rawJSON string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawJSON = r.URL.Query().Get("raw_json")
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(buildCommentsPayload("abc123", "Match Thread", "Great goal!"))
+	}))
+	defer srv.Close()
+
+	if _, _, err := newTestClient(srv).FetchComments("/r/test/comments/abc123/thread/"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if rawJSON != "1" {
+		t.Errorf("raw_json = %q, want \"1\" so reddit does not html-escape bodies", rawJSON)
+	}
+}
+
 // — ThreadFromURL (HTTP) —
 
 func TestThreadFromURL(t *testing.T) {
@@ -418,6 +435,28 @@ func TestFindThreadsTitleFilter(t *testing.T) {
 	}
 	if len(threads) != 0 {
 		t.Errorf("expected filtered thread to be excluded, got %+v", threads)
+	}
+}
+
+func TestFindThreadsRequestsRawJSON(t *testing.T) {
+	var rawJSON string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawJSON = r.URL.Query().Get("raw_json")
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(buildSearchPayload("abc123", "Match Thread: Test vs Test"))
+	}))
+	defer srv.Close()
+
+	if _, err := newTestClient(srv).FindThreads(ThreadQuery{
+		Type:      "match",
+		Subreddit: "soccer",
+		Flairs:    []string{"match thread"},
+		Limit:     10,
+	}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if rawJSON != "1" {
+		t.Errorf("raw_json = %q, want \"1\" so reddit does not html-escape titles", rawJSON)
 	}
 }
 
