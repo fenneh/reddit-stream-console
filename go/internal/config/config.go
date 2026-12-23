@@ -183,6 +183,9 @@ func SaveTheme(name string) (string, error) {
 	if data, err := os.ReadFile(target); err == nil {
 		_ = json.Unmarshal(data, &raw)
 	}
+	if raw == nil {
+		raw = map[string]any{}
+	}
 	raw["theme"] = name
 
 	data, err := json.MarshalIndent(raw, "", "    ")

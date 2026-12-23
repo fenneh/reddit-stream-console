@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/fenneh/reddit-stream-console/internal/reddit"
 )
@@ -18,17 +19,27 @@ func (ta *TviewApp) loadComments(follow bool) {
 		return
 	}
 
+	thread := ta.currentThread
+	permalink := thread.Permalink
+
 	go func() {
-		comments, title, err := ta.client.FetchComments(ta.currentThread.Permalink)
+		comments, title, err := ta.client.FetchComments(permalink)
 		ta.app.QueueUpdateDraw(func() {
+			if ta.currentThread != thread || ta.splitMode {
+				return
+			}
+			pageName, _ := ta.pages.GetFrontPage()
+			if pageName != "comments" {
+				return
+			}
 			if err != nil {
 				ta.setStatus(fmt.Sprintf("Error: %v", err))
 				return
 			}
 			if title != "" {
 				ta.currentThread.Title = title
-				ta.updateHeader(title, "Q:Quit  R:Refresh  /:Filter  H/V:Split  T:Theme  Esc:Back")
 			}
+			ta.updateHeader(ta.currentThread.Title, "Q:Quit  R:Refresh  /:Filter  H/V:Split  T:Theme  Esc:Back")
 			// Sort comments by time (oldest first, newest at bottom)
 			sort.Slice(comments, func(i, j int) bool {
 				return comments[i].CreatedUTC < comments[j].CreatedUTC
@@ -96,12 +107,16 @@ func wrapText(text string, width int) []string {
 	}
 
 	currentLine := words[0]
+	currentWidth := utf8.RuneCountInString(currentLine)
 	for _, word := range words[1:] {
-		if len(currentLine)+1+len(word) <= width {
+		wordWidth := utf8.RuneCountInString(word)
+		if currentWidth+1+wordWidth <= width {
 			currentLine += " " + word
+			currentWidth += 1 + wordWidth
 		} else {
 			lines = append(lines, currentLine)
 			currentLine = word
+			currentWidth = wordWidth
 		}
 	}
 	lines = append(lines, currentLine)
@@ -138,7 +153,7 @@ func buildCommentTree(comments []reddit.Comment, filterLower string) []*commentN
 			continue
 		}
 		parent, ok := nodes[parentID]
-		if !ok {
+		if !ok || parent == node {
 			roots = append(roots, node)
 			continue
 		}

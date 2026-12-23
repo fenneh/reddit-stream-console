@@ -24,9 +24,10 @@ func main() {
 	_ = config.LoadDotEnv(".env")
 
 	appConfig, appConfigErr := config.LoadAppConfig("config/app_config.json")
-	if appConfig.DebugLogging {
+	if !diag && appConfig.DebugLogging {
 		file, err := os.OpenFile("reddit_stream_debug.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 		if err == nil {
+			defer file.Close()
 			log.SetOutput(file)
 		}
 	}

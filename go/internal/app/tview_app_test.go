@@ -6,6 +6,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
+	"github.com/fenneh/reddit-stream-console/internal/config"
 	"github.com/fenneh/reddit-stream-console/internal/reddit"
 	"github.com/fenneh/reddit-stream-console/internal/theme"
 )
@@ -217,5 +218,118 @@ func TestSplitModeRefreshHandledByActivePane(t *testing.T) {
 
 	if got != nil {
 		t.Error("'r' in split mode was passed through instead of refreshing the pane")
+	}
+}
+
+func TestWrapTextCountsRunesNotBytes(t *testing.T) {
+	// "Mbappé" is 6 runes (7 bytes), "scores" is 6 runes -> 6+1+6 = 13 runes fits in 13.
+	got := wrapText("Mbappé scores", 13)
+	if len(got) != 1 || got[0] != "Mbappé scores" {
+		t.Errorf("wrapText multibyte = %v, want single line", got)
+	}
+}
+
+func TestBuildCommentTreeSelfParentDoesNotCycle(t *testing.T) {
+	comments := []reddit.Comment{
+		{ID: "c1", Author: "alice", Body: "loop", ParentID: "c1"},
+	}
+	roots := buildCommentTree(comments, "")
+	if len(roots) != 1 {
+		t.Fatalf("expected 1 root, got %d", len(roots))
+	}
+	if len(roots[0].children) != 0 {
+		t.Errorf("self-referencing comment should not attach as its own child")
+	}
+}
+
+func TestMenuNavigationEmptyAndAllSeparators(t *testing.T) {
+	emptyApp := NewTviewApp(nil, nil, theme.Default())
+	emptyApp.menuUp()
+	emptyApp.menuDown()
+	if emptyApp.menuIndex != 0 {
+		t.Errorf("empty menu index = %d, want 0", emptyApp.menuIndex)
+	}
+
+	seps := []config.MenuItem{
+		{Type: "separator", Title: " "},
+		{Type: "separator", Title: " "},
+	}
+	sepApp := NewTviewApp(seps, nil, theme.Default())
+	sepApp.menuUp()
+	sepApp.menuDown()
+
+	mixed := []config.MenuItem{
+		{Type: "separator", Title: " "},
+		{Type: "soccer", Title: "Soccer"},
+	}
+	mixedApp := NewTviewApp(mixed, nil, theme.Default())
+	if mixedApp.menuIndex != 1 {
+		t.Errorf("leading separator not skipped: menuIndex = %d, want 1", mixedApp.menuIndex)
+	}
+}
+
+func TestRenderCommentsEscapesDynamicColorTags(t *testing.T) {
+	ta := NewTviewApp(nil, nil, theme.Default())
+	ta.commentsView.SetRect(0, 0, 80, 24)
+	ta.comments = []reddit.Comment{
+		{
+			ID:     "c1",
+			Author: "[red]alice[-]",
+			Body:   "Score [green]2-1[-] [::b]FT",
+		},
+	}
+	ta.renderComments()
+
+	rendered := ta.commentsView.GetText(true)
+	if !strings.Contains(rendered, "[red]alice[-]") {
+		t.Errorf("author color tags were not escaped: %q", rendered)
+	}
+	if !strings.Contains(rendered, "Score [green]2-1[-] [::b]FT") {
+		t.Errorf("body color tags were not escaped: %q", rendered)
+	}
+}
+
+func TestRenderThreadListAndStatusEscapeDynamicColorTags(t *testing.T) {
+	ta := NewTviewApp(nil, nil, theme.Default())
+	ta.threadsData = []reddit.Thread{
+		{ID: "t1", Title: "[red]Match Thread[-]"},
+	}
+	ta.renderThreadList()
+	if got := ta.threadView.GetText(true); !strings.Contains(got, "[red]Match Thread[-]") {
+		t.Errorf("thread title color tags were not escaped: %q", got)
+	}
+
+	ta.setStatus("dial tcp [::1]:8080: refused")
+	if got := ta.statusBar.GetText(true); !strings.Contains(got, "[::1]") {
+		t.Errorf("status message tags were not escaped: %q", got)
+	}
+}
+
+func TestApplyThemeUpdatesSplitPaneBorders(t *testing.T) {
+	ta := newSplitTestApp()
+	ta.activePaneID = "primary"
+
+	nord := theme.Get("nord")
+	ta.applyTheme(nord)
+
+	if ta.primaryPane.view.GetBorderColor() != nord.Border.TCell {
+		t.Error("primary active pane border did not update to new theme")
+	}
+	if ta.secondaryPane.view.GetBorderColor() != nord.InactiveBorder.TCell {
+		t.Error("secondary inactive pane border did not update to new theme")
+	}
+}
+
+func TestSplitModeEscWithoutThreadsReturnsToMenu(t *testing.T) {
+	ta := newSplitTestApp()
+	ta.primaryPane.thread = &reddit.Thread{ID: "t1", Title: "URL thread"}
+
+	ta.globalKeyHandler(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
+
+	if !ta.primaryPane.showingMenu {
+		t.Error("expected Esc on split pane without threadsData to return to menu")
+	}
+	if ta.primaryPane.showingThreads {
+		t.Error("expected showingThreads to remain false when threadsData is empty")
 	}
 }

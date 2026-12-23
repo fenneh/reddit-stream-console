@@ -258,3 +258,28 @@ func TestLoadMenuConfigRelativePathNotFound(t *testing.T) {
 		t.Error("expected default items when file missing")
 	}
 }
+
+func TestSaveThemeHandlesNullJSON(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	configDir := filepath.Join(home, ".reddit-stream-console", "config")
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(configDir, "app_config.json")
+	if err := os.WriteFile(configPath, []byte("null\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := config.SaveTheme("nord"); err != nil {
+		t.Fatalf("SaveTheme failed on null JSON: %v", err)
+	}
+	cfg, err := config.LoadAppConfig(configPath)
+	if err != nil {
+		t.Fatalf("LoadAppConfig: %v", err)
+	}
+	if cfg.Theme != "nord" {
+		t.Errorf("theme = %q, want nord", cfg.Theme)
+	}
+}

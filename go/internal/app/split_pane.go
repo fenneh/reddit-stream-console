@@ -29,10 +29,14 @@ func (ta *TviewApp) splitView(direction int) {
 	ta.primaryPane.thread = ta.currentThread
 	ta.primaryPane.comments = ta.comments
 	ta.primaryPane.commentFilter = ta.commentFilter
+	ta.primaryPane.threadsData = ta.threadsData
+	ta.primaryPane.threadIndex = ta.threadIndex
+	ta.primaryPane.currentMenu = ta.currentMenu
 
 	// Create secondary pane for menu
 	ta.secondaryPane = NewCommentPane("secondary", ta.theme)
 	ta.secondaryPane.showingMenu = true
+	ta.secondaryPane.menuIndex = ta.firstSelectableMenuIndex()
 
 	// Start auto-refresh for primary pane
 	ta.startAutoRefreshForPane(ta.primaryPane)
@@ -85,9 +89,9 @@ func (ta *TviewApp) buildPaneContent(pane *CommentPane) *tview.Flex {
 				continue
 			}
 			if i == pane.menuIndex {
-				lines = append(lines, fmt.Sprintf("[%s::b]→ %s[-:-:-]", ta.theme.Accent.Hex, item.Title))
+				lines = append(lines, fmt.Sprintf("[%s::b]→ %s[-:-:-]", ta.theme.Accent.Hex, tview.Escape(item.Title)))
 			} else {
-				lines = append(lines, fmt.Sprintf("[%s]  %s[-]", ta.theme.Secondary.Hex, item.Title))
+				lines = append(lines, fmt.Sprintf("[%s]  %s[-]", ta.theme.Secondary.Hex, tview.Escape(item.Title)))
 			}
 		}
 		fmt.Fprint(menuView, strings.Join(lines, "\n"))
@@ -108,12 +112,13 @@ func (ta *TviewApp) buildPaneContent(pane *CommentPane) *tview.Flex {
 		var lines []string
 		for i, thread := range pane.threadsData {
 			if i == pane.threadIndex {
-				lines = append(lines, fmt.Sprintf("[%s::b]→ %s[-:-:-]", ta.theme.Accent.Hex, thread.Title))
+				lines = append(lines, fmt.Sprintf("[%s::b]→ %s[-:-:-]", ta.theme.Accent.Hex, tview.Escape(thread.Title)))
 			} else {
-				lines = append(lines, fmt.Sprintf("[%s]  %s[-]", ta.theme.Secondary.Hex, thread.Title))
+				lines = append(lines, fmt.Sprintf("[%s]  %s[-]", ta.theme.Secondary.Hex, tview.Escape(thread.Title)))
 			}
 		}
 		fmt.Fprint(threadView, strings.Join(lines, "\n"))
+		threadView.ScrollTo(pane.threadIndex, 0)
 		flex.AddItem(threadView, 0, 1, true)
 	} else {
 		// Show comments
@@ -156,11 +161,11 @@ func (ta *TviewApp) renderCommentsToView(view *tview.TextView, comments []reddit
 
 			header := fmt.Sprintf("%s%s[%s::b]%s[-:-:-] [%s]•[-] [%s]%d points[-] [%s]•[-] [%s]%s[-]",
 				indent, arrow,
-				ta.theme.Primary.Hex, node.comment.Author,
+				ta.theme.Primary.Hex, tview.Escape(node.comment.Author),
 				ta.theme.Subtle.Hex,
 				ta.theme.Secondary.Hex, node.comment.Score,
 				ta.theme.Subtle.Hex,
-				ta.theme.Border.Hex, node.comment.FormattedTime)
+				ta.theme.Border.Hex, tview.Escape(node.comment.FormattedTime))
 			fmt.Fprintln(view, header)
 
 			bodyIndent := indent
@@ -180,7 +185,7 @@ func (ta *TviewApp) renderCommentsToView(view *tview.TextView, comments []reddit
 				}
 				wrappedLines := wrapText(paragraph, bodyWidth)
 				for _, line := range wrappedLines {
-					fmt.Fprintf(view, "%s%s\n", bodyIndent, line)
+					fmt.Fprintf(view, "%s%s\n", bodyIndent, tview.Escape(line))
 				}
 			}
 			fmt.Fprintln(view)
@@ -215,21 +220,29 @@ func (ta *TviewApp) switchActivePane() {
 
 func (ta *TviewApp) updateSplitHeader() {
 	var title string
-	if ta.activePaneID == "primary" && ta.primaryPane.thread != nil {
-		title = fmt.Sprintf("[1] %s", ta.primaryPane.thread.Title)
-	} else if ta.activePaneID == "secondary" {
+	if ta.activePaneID == "primary" && ta.primaryPane != nil {
+		if ta.primaryPane.showingMenu {
+			title = "[1] Select Thread"
+		} else if ta.primaryPane.showingThreads && ta.primaryPane.currentMenu != nil {
+			title = fmt.Sprintf("[1] %s", ta.primaryPane.currentMenu.Title)
+		} else if ta.primaryPane.thread != nil {
+			title = fmt.Sprintf("[1] %s", ta.primaryPane.thread.Title)
+		}
+	} else if ta.activePaneID == "secondary" && ta.secondaryPane != nil {
 		if ta.secondaryPane.showingMenu {
 			title = "[2] Select Thread"
+		} else if ta.secondaryPane.showingThreads && ta.secondaryPane.currentMenu != nil {
+			title = fmt.Sprintf("[2] %s", ta.secondaryPane.currentMenu.Title)
 		} else if ta.secondaryPane.thread != nil {
 			title = fmt.Sprintf("[2] %s", ta.secondaryPane.thread.Title)
 		}
 	}
 
 	ta.header.Clear()
-	fmt.Fprintf(ta.header, " [::b]%s", title)
+	fmt.Fprintf(ta.header, " [::b]%s", tview.Escape(title))
 
 	ta.statusBar.Clear()
-	keys := "Q:Quit  R:Refresh  /:Filter  Tab:Switch  Esc:Close"
+	keys := "Q:Quit  R:Refresh  Tab:Switch  Esc:Close"
 	fmt.Fprintf(ta.statusBar, " %s", ta.formatKeys(keys))
 }
 
@@ -278,36 +291,18 @@ func (ta *TviewApp) closeSplitMode() {
 }
 
 func (ta *TviewApp) paneMenuUp(pane *CommentPane) {
-	orig := pane.menuIndex
-	for {
-		pane.menuIndex--
-		if pane.menuIndex < 0 {
-			pane.menuIndex = len(ta.menuItems) - 1
-		}
-		if pane.menuIndex == orig {
-			break
-		}
-		if ta.menuItems[pane.menuIndex].Type != "separator" {
-			break
-		}
+	if len(ta.menuItems) == 0 {
+		return
 	}
+	pane.menuIndex = ta.stepMenuIndex(pane.menuIndex, -1)
 	ta.rebuildSplitLayout()
 }
 
 func (ta *TviewApp) paneMenuDown(pane *CommentPane) {
-	orig := pane.menuIndex
-	for {
-		pane.menuIndex++
-		if pane.menuIndex >= len(ta.menuItems) {
-			pane.menuIndex = 0
-		}
-		if pane.menuIndex == orig {
-			break
-		}
-		if ta.menuItems[pane.menuIndex].Type != "separator" {
-			break
-		}
+	if len(ta.menuItems) == 0 {
+		return
 	}
+	pane.menuIndex = ta.stepMenuIndex(pane.menuIndex, 1)
 	ta.rebuildSplitLayout()
 }
 
@@ -326,13 +321,17 @@ func (ta *TviewApp) paneSelectMenuItem(pane *CommentPane) {
 		return
 	}
 
-	pane.currentMenu = &item
+	selectedMenu := &item
+	pane.currentMenu = selectedMenu
 	ta.setStatus("Loading threads...")
 	ta.app.ForceDraw()
 
 	go func() {
 		threads, err := ta.fetchThreads(item)
 		ta.app.QueueUpdateDraw(func() {
+			if !ta.splitMode || (pane != ta.primaryPane && pane != ta.secondaryPane) || !pane.showingMenu || pane.currentMenu != selectedMenu {
+				return
+			}
 			if err != nil {
 				ta.setStatus(fmt.Sprintf("Error: %v", err))
 				return
@@ -378,7 +377,9 @@ func (ta *TviewApp) paneSelectThread(pane *CommentPane) {
 	}
 
 	thread := pane.threadsData[pane.threadIndex]
-	pane.thread = &thread
+	selectedThread := &thread
+	permalink := thread.Permalink
+	pane.thread = selectedThread
 	pane.comments = nil
 	pane.commentFilter = ""
 	pane.showingThreads = false
@@ -388,8 +389,11 @@ func (ta *TviewApp) paneSelectThread(pane *CommentPane) {
 	ta.app.ForceDraw()
 
 	go func() {
-		comments, title, err := ta.client.FetchComments(thread.Permalink)
+		comments, title, err := ta.client.FetchComments(permalink)
 		ta.app.QueueUpdateDraw(func() {
+			if !ta.splitMode || (pane != ta.primaryPane && pane != ta.secondaryPane) || pane.thread != selectedThread {
+				return
+			}
 			if err != nil {
 				ta.setStatus(fmt.Sprintf("Error: %v", err))
 				return
@@ -414,7 +418,9 @@ func (ta *TviewApp) startAutoRefreshForPane(pane *CommentPane) {
 		return
 	}
 	pane.startAutoRefresh(func() {
-		ta.loadCommentsForPane(pane)
+		ta.app.QueueUpdateDraw(func() {
+			ta.loadCommentsForPane(pane)
+		})
 	})
 }
 
@@ -423,10 +429,16 @@ func (ta *TviewApp) loadCommentsForPane(pane *CommentPane) {
 		return
 	}
 
+	thread := pane.thread
+	permalink := thread.Permalink
+
 	go func() {
-		comments, title, err := ta.client.FetchComments(pane.thread.Permalink)
+		comments, title, err := ta.client.FetchComments(permalink)
 		ta.app.QueueUpdateDraw(func() {
 			if err != nil {
+				return
+			}
+			if !ta.splitMode || (pane != ta.primaryPane && pane != ta.secondaryPane) || pane.thread != thread {
 				return
 			}
 			if title != "" {
@@ -436,9 +448,7 @@ func (ta *TviewApp) loadCommentsForPane(pane *CommentPane) {
 				return comments[i].CreatedUTC < comments[j].CreatedUTC
 			})
 			pane.comments = comments
-			if ta.splitMode {
-				ta.rebuildSplitLayout()
-			}
+			ta.rebuildSplitLayout()
 		})
 	}()
 }

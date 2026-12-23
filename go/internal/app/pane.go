@@ -79,6 +79,13 @@ func (p *CommentPane) SetActive(active bool) {
 	}
 }
 
+func (p *CommentPane) applyTheme(t theme.Theme, active bool) {
+	p.theme = t
+	p.SetActive(active)
+	p.filterInput.SetFieldTextColor(t.Primary.TCell)
+	p.filterInput.SetLabelColor(t.Accent.TCell)
+}
+
 func (p *CommentPane) startAutoRefresh(fetch func()) {
 	p.stopAutoRefresh()
 	stop := make(chan struct{})

@@ -167,10 +167,12 @@ func (c *Client) FindThreads(cfg ThreadQuery) ([]Thread, error) {
 		query.Set("q", fmt.Sprintf("flair:\"%s\"", flair))
 		query.Set("sort", "new")
 		query.Set("t", "week")
-		query.Set("limit", fmt.Sprintf("%d", cfg.Limit))
+		if cfg.Limit > 0 {
+			query.Set("limit", fmt.Sprintf("%d", cfg.Limit))
+		}
 		query.Set("restrict_sr", "1")
 		query.Set("raw_json", "1")
-		urlStr := fmt.Sprintf("%s/r/%s/search?%s", c.baseURL, cfg.Subreddit, query.Encode())
+		urlStr := fmt.Sprintf("%s/r/%s/search?%s", c.baseURL, url.PathEscape(cfg.Subreddit), query.Encode())
 
 		req, err := c.newAuthedRequest(urlStr)
 		if err != nil {
@@ -230,16 +232,16 @@ func (c *Client) ThreadFromURL(input string) (Thread, error) {
 		return Thread{}, err
 	}
 
+	threadID := extractThreadID(permalink)
+	if threadID == "" {
+		return Thread{}, fmt.Errorf("invalid thread id")
+	}
+
 	comments, title, err := c.FetchComments(permalink)
 	if err != nil {
 		return Thread{}, err
 	}
 	_ = comments
-
-	threadID := extractThreadID(permalink)
-	if threadID == "" {
-		return Thread{}, fmt.Errorf("invalid thread id")
-	}
 
 	return Thread{
 		ID:        threadID,
@@ -255,16 +257,22 @@ func normalizePermalink(input string) (string, error) {
 		return "", fmt.Errorf("empty url")
 	}
 
-	if strings.HasPrefix(trimmed, "http") {
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
 		parsed, err := url.Parse(trimmed)
 		if err != nil {
 			return "", fmt.Errorf("parse url: %w", err)
 		}
 		trimmed = parsed.Path
+	} else if idx := strings.IndexAny(trimmed, "?#"); idx != -1 {
+		trimmed = trimmed[:idx]
 	}
 
 	trimmed = strings.TrimSuffix(trimmed, ".json")
-	trimmed = strings.TrimSuffix(trimmed, "/")
+	trimmed = strings.TrimRight(trimmed, "/")
+	if trimmed == "" {
+		return "", fmt.Errorf("empty url")
+	}
 	if !strings.HasPrefix(trimmed, "/") {
 		trimmed = "/" + trimmed
 	}

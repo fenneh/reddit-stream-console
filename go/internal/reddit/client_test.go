@@ -30,7 +30,9 @@ func TestNormalizePermalink(t *testing.T) {
 		{"/r/soccer/comments/abc123/match_thread/", "/r/soccer/comments/abc123/match_thread"},
 		{"r/soccer/comments/abc123/match_thread", "/r/soccer/comments/abc123/match_thread"},
 		{"https://www.reddit.com/r/soccer/comments/abc123/match_thread/", "/r/soccer/comments/abc123/match_thread"},
+		{"HTTPS://WWW.REDDIT.COM/r/soccer/comments/abc123/match_thread/", "/r/soccer/comments/abc123/match_thread"},
 		{"https://www.reddit.com/r/soccer/comments/abc123/match_thread.json", "/r/soccer/comments/abc123/match_thread"},
+		{"/r/soccer/comments/abc123/match_thread/?utm_source=share#top", "/r/soccer/comments/abc123/match_thread"},
 		{"/r/FantasyPL/comments/xyz789/", "/r/FantasyPL/comments/xyz789"},
 	}
 	for _, tc := range cases {
@@ -46,7 +48,7 @@ func TestNormalizePermalink(t *testing.T) {
 }
 
 func TestNormalizePermalinkEmpty(t *testing.T) {
-	for _, input := range []string{"", "   "} {
+	for _, input := range []string{"", "   ", "https://www.reddit.com/", "/"} {
 		if _, err := normalizePermalink(input); err == nil {
 			t.Errorf("expected error for input %q", input)
 		}
@@ -359,7 +361,9 @@ func TestThreadFromURLEmptyInput(t *testing.T) {
 }
 
 func TestThreadFromURLInvalidThreadID(t *testing.T) {
+	called := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(buildCommentsPayload("abc123", "Match Thread", "Great goal!"))
 	}))
@@ -367,6 +371,9 @@ func TestThreadFromURLInvalidThreadID(t *testing.T) {
 
 	if _, err := newTestClient(srv).ThreadFromURL("/not/a/valid/path"); err == nil {
 		t.Error("expected error for permalink with no thread id")
+	}
+	if called {
+		t.Error("expected ThreadFromURL to reject invalid permalink before making HTTP request")
 	}
 }
 

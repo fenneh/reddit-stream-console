@@ -117,11 +117,7 @@ func (ta *TviewApp) setupUI() {
 		SetDynamicColors(true).
 		SetTextAlign(tview.AlignCenter)
 	ta.menuView.SetBackgroundColor(tcell.ColorDefault)
-	ta.menuIndex = 0
-	// Skip to first non-separator
-	for ta.menuIndex < len(ta.menuItems) && ta.menuItems[ta.menuIndex].Type == "separator" {
-		ta.menuIndex++
-	}
+	ta.menuIndex = ta.firstSelectableMenuIndex()
 
 	// Thread list - custom TextView like menu
 	ta.threadView = tview.NewTextView().
@@ -206,14 +202,14 @@ func (ta *TviewApp) renderMenu() {
 		}
 
 		if i == ta.menuIndex {
-			lines = append(lines, fmt.Sprintf("[%s::b]→ %s[-:-:-]", ta.theme.Accent.Hex, item.Title))
+			lines = append(lines, fmt.Sprintf("[%s::b]→ %s[-:-:-]", ta.theme.Accent.Hex, tview.Escape(item.Title)))
 			if item.Description != "" {
-				lines = append(lines, fmt.Sprintf("[%s]  %s[-]", ta.theme.Muted.Hex, item.Description))
+				lines = append(lines, fmt.Sprintf("[%s]  %s[-]", ta.theme.Muted.Hex, tview.Escape(item.Description)))
 			}
 		} else {
-			lines = append(lines, fmt.Sprintf("[%s]  %s[-]", ta.theme.Secondary.Hex, item.Title))
+			lines = append(lines, fmt.Sprintf("[%s]  %s[-]", ta.theme.Secondary.Hex, tview.Escape(item.Title)))
 			if item.Description != "" {
-				lines = append(lines, fmt.Sprintf("[%s]  %s[-]", ta.theme.Subtle.Hex, item.Description))
+				lines = append(lines, fmt.Sprintf("[%s]  %s[-]", ta.theme.Subtle.Hex, tview.Escape(item.Description)))
 			}
 		}
 	}
@@ -221,37 +217,43 @@ func (ta *TviewApp) renderMenu() {
 	fmt.Fprint(ta.menuView, strings.Join(lines, "\n"))
 }
 
-func (ta *TviewApp) menuUp() {
-	orig := ta.menuIndex
-	for {
-		ta.menuIndex--
-		if ta.menuIndex < 0 {
-			ta.menuIndex = len(ta.menuItems) - 1
-		}
-		if ta.menuIndex == orig {
-			break // Wrapped around
-		}
-		if ta.menuItems[ta.menuIndex].Type != "separator" {
-			break
+func (ta *TviewApp) firstSelectableMenuIndex() int {
+	for i, item := range ta.menuItems {
+		if item.Type != "separator" {
+			return i
 		}
 	}
+	return 0
+}
+
+func (ta *TviewApp) stepMenuIndex(cur, delta int) int {
+	n := len(ta.menuItems)
+	if n == 0 {
+		return 0
+	}
+	idx := cur
+	for range n {
+		idx = (idx + delta + n) % n
+		if ta.menuItems[idx].Type != "separator" {
+			return idx
+		}
+	}
+	return cur
+}
+
+func (ta *TviewApp) menuUp() {
+	if len(ta.menuItems) == 0 {
+		return
+	}
+	ta.menuIndex = ta.stepMenuIndex(ta.menuIndex, -1)
 	ta.renderMenu()
 }
 
 func (ta *TviewApp) menuDown() {
-	orig := ta.menuIndex
-	for {
-		ta.menuIndex++
-		if ta.menuIndex >= len(ta.menuItems) {
-			ta.menuIndex = 0
-		}
-		if ta.menuIndex == orig {
-			break // Wrapped around
-		}
-		if ta.menuItems[ta.menuIndex].Type != "separator" {
-			break
-		}
+	if len(ta.menuItems) == 0 {
+		return
 	}
+	ta.menuIndex = ta.stepMenuIndex(ta.menuIndex, 1)
 	ta.renderMenu()
 }
 
@@ -279,9 +281,9 @@ func (ta *TviewApp) renderThreadList() {
 	var lines []string
 	for i, thread := range ta.threadsData {
 		if i == ta.threadIndex {
-			lines = append(lines, fmt.Sprintf("[%s::b]→ %s[-:-:-]", ta.theme.Accent.Hex, thread.Title))
+			lines = append(lines, fmt.Sprintf("[%s::b]→ %s[-:-:-]", ta.theme.Accent.Hex, tview.Escape(thread.Title)))
 		} else {
-			lines = append(lines, fmt.Sprintf("[%s]  %s[-]", ta.theme.Secondary.Hex, thread.Title))
+			lines = append(lines, fmt.Sprintf("[%s]  %s[-]", ta.theme.Secondary.Hex, tview.Escape(thread.Title)))
 		}
 	}
 
@@ -474,11 +476,15 @@ func (ta *TviewApp) globalKeyHandler(event *tcell.EventKey) *tcell.EventKey {
 				// Showing comments in this pane
 				switch event.Key() {
 				case tcell.KeyEscape:
-					// Go back to threads in this pane
-					pane.showingThreads = true
+					// Go back to threads in this pane (or menu if no thread list)
 					pane.thread = nil
 					pane.comments = nil
 					pane.stopAutoRefresh()
+					if len(pane.threadsData) > 0 {
+						pane.showingThreads = true
+					} else {
+						pane.showingMenu = true
+					}
 					ta.rebuildSplitLayout()
 					return nil
 				case tcell.KeyRune:
@@ -575,7 +581,7 @@ func (ta *TviewApp) showMenu() {
 
 func (ta *TviewApp) updateHeaderWithUpdate(title, keys string) {
 	ta.header.Clear()
-	fmt.Fprintf(ta.header, " [::b]%s", title)
+	fmt.Fprintf(ta.header, " [::b]%s", tview.Escape(title))
 
 	ta.statusBar.Clear()
 	leftPart := ta.formatKeys(keys)
@@ -588,7 +594,7 @@ func (ta *TviewApp) updateHeaderWithUpdate(title, keys string) {
 		if padding < 2 {
 			padding = 2
 		}
-		fmt.Fprintf(ta.statusBar, " %s%s[%s]%s[-]", leftPart, strings.Repeat(" ", padding), ta.theme.Secondary.Hex, updateMsg)
+		fmt.Fprintf(ta.statusBar, " %s%s[%s]%s[-]", leftPart, strings.Repeat(" ", padding), ta.theme.Secondary.Hex, tview.Escape(updateMsg))
 	} else {
 		fmt.Fprintf(ta.statusBar, " %s", leftPart)
 	}
@@ -663,7 +669,7 @@ func (ta *TviewApp) hideFilter() {
 
 func (ta *TviewApp) updateHeader(title, keys string) {
 	ta.header.Clear()
-	fmt.Fprintf(ta.header, " [::b]%s", title)
+	fmt.Fprintf(ta.header, " [::b]%s", tview.Escape(title))
 
 	ta.statusBar.Clear()
 	fmt.Fprintf(ta.statusBar, " %s", ta.formatKeys(keys))
@@ -671,7 +677,7 @@ func (ta *TviewApp) updateHeader(title, keys string) {
 
 func (ta *TviewApp) setStatus(msg string) {
 	ta.statusBar.Clear()
-	fmt.Fprintf(ta.statusBar, " %s", msg)
+	fmt.Fprintf(ta.statusBar, " %s", tview.Escape(msg))
 }
 
 // formatKeys formats "Q:Quit  R:Refresh" into styled "[Q] Quit  [R] Refresh"
@@ -705,13 +711,21 @@ func (ta *TviewApp) selectMenuItem(idx int) {
 		return
 	}
 
-	ta.currentMenu = &item
+	selectedMenu := &item
+	ta.currentMenu = selectedMenu
 	ta.setStatus("Loading threads...")
 	ta.app.ForceDraw()
 
 	go func() {
 		threads, err := ta.fetchThreads(item)
 		ta.app.QueueUpdateDraw(func() {
+			if ta.currentMenu != selectedMenu || ta.splitMode {
+				return
+			}
+			pageName, _ := ta.pages.GetFrontPage()
+			if pageName != "menu" {
+				return
+			}
 			if err != nil {
 				ta.setStatus(fmt.Sprintf("Error: %v", err))
 				return
@@ -729,11 +743,11 @@ func (ta *TviewApp) selectMenuItem(idx int) {
 
 func (ta *TviewApp) fetchThreads(item config.MenuItem) ([]reddit.Thread, error) {
 	maxAge := item.MaxAgeHours
-	if maxAge == 0 {
+	if maxAge <= 0 {
 		maxAge = 24
 	}
 	limit := item.Limit
-	if limit == 0 {
+	if limit <= 0 {
 		limit = 50
 	}
 
@@ -764,11 +778,11 @@ func (ta *TviewApp) selectThread(idx int) {
 	ta.comments = nil
 	ta.commentFilter = ""
 	ta.commentsView.Clear()
+	ta.showComments()
 	ta.setStatus("Loading comments...")
 	ta.app.ForceDraw()
 
 	ta.loadComments(true)
-	ta.showComments()
 	ta.startAutoRefresh()
 }
 
@@ -779,17 +793,22 @@ func (ta *TviewApp) loadThreadFromURL(url string) {
 	go func() {
 		thread, err := ta.client.ThreadFromURL(url)
 		ta.app.QueueUpdateDraw(func() {
+			pageName, _ := ta.pages.GetFrontPage()
+			if pageName != "url" {
+				return
+			}
 			if err != nil {
-				ta.setStatus(fmt.Sprintf("Error: %v", err))
 				ta.showMenu()
+				ta.setStatus(fmt.Sprintf("Error: %v", err))
 				return
 			}
 			ta.currentThread = &thread
 			ta.comments = nil
 			ta.commentFilter = ""
 			ta.commentsView.Clear()
-			ta.loadComments(true)
 			ta.showComments()
+			ta.setStatus("Loading comments...")
+			ta.loadComments(true)
 			ta.startAutoRefresh()
 		})
 	}()
@@ -815,10 +834,10 @@ func (ta *TviewApp) Run() error {
 func (ta *TviewApp) applyTheme(t theme.Theme) {
 	ta.theme = t
 	if ta.primaryPane != nil {
-		ta.primaryPane.theme = t
+		ta.primaryPane.applyTheme(t, ta.activePaneID == "primary")
 	}
 	if ta.secondaryPane != nil {
-		ta.secondaryPane.theme = t
+		ta.secondaryPane.applyTheme(t, ta.activePaneID == "secondary")
 	}
 
 	ta.header.SetBackgroundColor(t.HeaderBg.TCell)
@@ -925,8 +944,9 @@ func (ta *TviewApp) checkForUpdates() {
 	current := strings.TrimPrefix(Version, "v")
 
 	if versionGreater(latest, current) {
-		ta.latestVersion = release.TagName
+		tagName := release.TagName
 		ta.app.QueueUpdateDraw(func() {
+			ta.latestVersion = tagName
 			// Refresh menu footer if on menu page
 			pageName, _ := ta.pages.GetFrontPage()
 			if pageName == "menu" {

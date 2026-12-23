@@ -93,3 +93,32 @@ func TestLoadDotEnvSkipsLineWithoutEquals(t *testing.T) {
 		t.Errorf("got %q, want %q", got, "ok")
 	}
 }
+
+func TestLoadDotEnvPreservesInnerAndUnmatchedQuotes(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"double_with_inner_single", `"foo 'bar'"`, `foo 'bar'`},
+		{"single_with_inner_double", `'hello "world"'`, `hello "world"`},
+		{"trailing_single_quote", `secret'`, `secret'`},
+		{"mismatched_quotes", `"mismatch'`, `"mismatch'`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			key := "TEST_DOTENV_QUOTE_" + tc.name
+			os.Unsetenv(key)
+			t.Cleanup(func() { os.Unsetenv(key) })
+
+			f := writeTempEnv(t, key+"="+tc.raw+"\n")
+			if err := config.LoadDotEnv(f); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := os.Getenv(key); got != tc.want {
+				t.Errorf("raw %s: got %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
