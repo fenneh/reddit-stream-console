@@ -1,0 +1,124 @@
+# reddit-stream-console
+
+> Terminal Reddit comment streamer in Go (`tview` / `tcell`) with 10-second auto-refresh, threaded replies, live filtering, split panes, and 9 colour themes.
+
+## Install and build
+
+Prebuilt binaries (`linux-amd64`, `darwin-amd64`, `darwin-arm64`, `windows-amd64`):
+`https://github.com/fenneh/reddit-stream-console/releases`
+
+Build from source (Go 1.24+):
+```bash
+cd go
+go build -o bin/reddit-stream-console ./cmd/reddit-stream-console
+```
+
+Build Docker image (run from repo root):
+```bash
+docker build -f go/Dockerfile -t reddit-stream-console .
+```
+
+## CLI usage
+
+```bash
+reddit-stream-console          # launch TUI
+reddit-stream-console --diag   # print diagnostics and exit (also accepts -diag)
+```
+
+`--diag` prints executable path, working directory, config search paths (marking which contain `config/app_config.json`), resolved `app_config.json` and `menu_config.json` paths, requested/resolved theme, available themes, and terminal env vars (`TERM`, `COLORTERM`, `TERM_PROGRAM`, `SSH_CONNECTION`, `WT_SESSION`), warning if `COLORTERM` is not `truecolor` or `24bit`. `--diag` exits before creating the Reddit client, so it works without credentials.
+
+## Environment variables
+
+Loaded from the shell environment first, then `.env` (resolved via the config search paths below; existing env vars are never overwritten). Quotes around values are stripped; blank lines and `#` comments are skipped.
+
+- `REDDIT_CLIENT_ID` (required) - OAuth app client ID from `https://www.reddit.com/prefs/apps`
+- `REDDIT_CLIENT_SECRET` (optional) - leave unset/empty for Reddit "installed app" type (uses `installed_client` grant); set for "script" type (uses `client_credentials` grant)
+- `REDDIT_USER_AGENT` (optional) - HTTP User-Agent string; defaults to `terminal:reddit-stream-console:v1.0.0 (by github.com/fenneh/reddit-stream-console)`
+- `COLORTERM` (optional, terminal env) - set to `truecolor` or `24bit` if terminal colours snap to a 256-colour palette
+
+## Configuration files
+
+Relative paths (`.env`, `config/app_config.json`, `config/menu_config.json`) are searched in priority order:
+
+1. `~/.reddit-stream-console/` (`%USERPROFILE%\.reddit-stream-console\` on Windows)
+2. Directory of the executable
+3. One directory above the executable
+4. Two directories above the executable
+
+### `config/app_config.json`
+
+```json
+{
+    "debug_logging": false,
+    "theme": "catppuccin-mocha"
+}
+```
+
+- `debug_logging` (bool): when `true`, appends Go `log` output to `reddit_stream_debug.log` in the current working directory.
+- `theme` (string): case-insensitive theme name. Empty or unknown falls back to `default` (unknown names display a startup warning in stderr and the status bar). Pressing `t` in the UI saves the active theme back to the resolved `app_config.json` (preserving other keys) or creates `~/.reddit-stream-console/config/app_config.json`.
+
+Built-in themes: `default`, `catppuccin-mocha`, `catppuccin-macchiato`, `catppuccin-frappe`, `catppuccin-latte`, `dracula`, `nord`, `gruvbox-dark`, `tokyo-night`.
+
+### `config/menu_config.json`
+
+If missing, built-in defaults are used (`/r/soccer` match and post-match threads, `/r/FantasyPL` GW rant threads, `/r/nfl` game and post-game threads, plus `url_input`). Invalid JSON causes startup to exit with code 1.
+
+```json
+{
+    "menu_items": [
+        {
+            "title": "/r/soccer match-threads",
+            "type": "soccer_match",
+            "subreddit": "soccer",
+            "flair": ["Match Thread", "match thread"],
+            "max_age_hours": 6,
+            "limit": 50,
+            "title_must_contain": ["Match Thread"],
+            "title_must_not_contain": ["Post Match Thread", "Post-Match Thread"]
+        },
+        {
+            "type": "separator",
+            "title": " "
+        },
+        {
+            "title": "Enter Reddit URL",
+            "type": "url_input",
+            "description": "View any Reddit thread by URL"
+        }
+    ]
+}
+```
+
+Item fields:
+- `title` (string): menu display label
+- `type` (string): arbitrary identifier, or special values `"separator"` (non-selectable spacer) and `"url_input"` (opens URL prompt)
+- `subreddit` (string): subreddit name without `r/`
+- `flair` (string or `string[]`): flair values tried in order against `/r/{subreddit}/search?q=flair:"..."&sort=new&t=week&restrict_sr=1&raw_json=1`; stops at the first flair that returns matching threads
+- `max_age_hours` (int): maximum post age in hours (defaults to `24` in the UI if `0`)
+- `limit` (int): search result limit (defaults to `50` in the UI if `0`)
+- `title_must_contain` (`string[]`): all substrings must appear in title (case-insensitive)
+- `title_must_not_contain` (`string[]`): none of these substrings may appear in title (case-insensitive)
+- `description` (string): optional subtext shown under the menu item
+
+## Reddit API behaviour
+
+- Token endpoint: `POST https://www.reddit.com/api/v1/access_token` (HTTP Basic Auth with `clientID`, `clientSecret`). Cached in memory and refreshed 30s before `expires_in`.
+- Comments endpoint: `GET https://oauth.reddit.com/{permalink}?sort=new&limit=200&raw_json=1&_={unix_nano}`. Fetches up to 200 newest comments, drops `[deleted]` and `[removed]` bodies, builds parent-child trees, and sorts oldest-first (newest at bottom).
+- Auto-refresh runs every 10 seconds while viewing comments (single pane or per split pane).
+- `url_input` accepts full `https://...` Reddit thread URLs or permalinks like `/r/sub/comments/{id}/...` (optional `.json` suffix stripped).
+
+## Keybindings and caveats
+
+- `j` / `k` or Up / Down: move selection or scroll
+- `Enter`: select menu item / open thread / submit URL or filter
+- `/`: live case-insensitive filter on comment author and body (single-pane comment view only)
+- `r`: manual refresh of active comment view
+- `h` / `v`: split comments view horizontally (top/bottom) or vertically (side by side)
+- `Tab`: switch active pane in split mode
+- `t`: cycle theme and persist to `app_config.json`
+- `Esc`: go back one screen; in split mode steps comments -> threads -> menu -> closes split mode
+- `q`: quit (ignored while typing in URL or filter inputs)
+
+Caveats:
+- Split mode does not currently support `/` comment filtering or `url_input` menu items.
+- Release builds (`internal/app.Version != "dev"`) make a background GET request to `https://api.github.com/repos/fenneh/reddit-stream-console/releases/latest` (5s timeout) and show an update notice in the menu status bar when a newer semver release exists.
